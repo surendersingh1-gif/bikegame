@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Bike Racer 🏍️</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a0a;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    font-family: 'Arial', sans-serif;
+    overflow: hidden;
+  }
+  #ui {
+    display: flex;
+    gap: 40px;
+    margin-bottom: 10px;
+    color: #fff;
+    font-size: 18px;
+    font-weight: bold;
+    letter-spacing: 1px;
+  }
+  .stat { display: flex; flex-direction: column; align-items: center; }
+  .stat-label { font-size: 11px; color: #aaa; letter-spacing: 2px; text-transform: uppercase; }
+  .stat-value { font-size: 24px; color: #00e5ff; }
+  #nitroBar {
+    width: 400px;
+    height: 10px;
+    background: #222;
+    border-radius: 5px;
+    margin-bottom: 8px;
+    border: 1px solid #333;
+    overflow: hidden;
+  }
+  #nitroFill {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #ff6f00, #ffeb00);
+    border-radius: 5px;
+    transition: width 0.1s;
+  }
+  #nitroLabel { font-size: 11px; color: #aaa; letter-spacing: 2px; margin-bottom: 6px; }
+  canvas {
+    border: 2px solid #222;
+    border-radius: 4px;
+    display: block;
+  }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,0.82);
+    color: #fff;
+    z-index: 10;
+  }
+  #overlay h1 { font-size: 48px; color: #00e5ff; text-shadow: 0 0 20px #00e5ff88; margin-bottom: 10px; }
+  #overlay p  { font-size: 16px; color: #ccc; margin-bottom: 6px; }
+  #overlay .keys { margin: 18px 0 24px; font-size: 14px; color: #888; line-height: 2; text-align: center; }
+  #overlay button {
+    padding: 14px 40px;
+    font-size: 20px;
+    font-weight: bold;
+    background: linear-gradient(135deg, #00e5ff, #0072ff);
+    border: none;
+    border-radius: 8px;
+    color: #fff;
+    cursor: pointer;
+    letter-spacing: 1px;
+    box-shadow: 0 0 20px #00e5ff55;
+    transition: transform 0.1s;
+  }
+  #overlay button:hover { transform: scale(1.05); }
+  #finalScore { font-size: 28px; color: #ffeb00; margin: 10px 0; }
+  #lives { display: flex; gap: 6px; margin-bottom: 8px; }
+  .heart { font-size: 20px; }
+</style>
+</head>
+<body>
+
+<div id="ui">
+  <div class="stat"><div class="stat-label">Score</div><div class="stat-value" id="scoreEl">0</div></div>
+  <div class="stat"><div class="stat-label">Speed</div><div class="stat-value" id="speedEl">0 km/h</div></div>
+  <div class="stat"><div class="stat-label">Level</div><div class="stat-value" id="levelEl">1</div></div>
+  <div class="stat"><div class="stat-label">Lives</div><div id="lives"></div></div>
+</div>
+<div id="nitroLabel">NITRO BOOST [SPACE]</div>
+<div id="nitroBar"><div id="nitroFill"></div></div>
+<canvas id="c" width="400" height="600"></canvas>
+
+<div id="overlay">
+  <h1>🏍️ BIKE RACER</h1>
+  <p>Dodge traffic, collect coins, survive!</p>
+  <div class="keys">
+    ← → or A / D — Steer<br>
+    SPACE — Nitro Boost 🔥<br>
+    Avoid cars, collect coins 🪙
+  </div>
+  <button id="startBtn">START RACE</button>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+// Road config
+const ROAD_LEFT = 40, ROAD_RIGHT = 360, ROAD_W = 320;
+const LANE_COUNT = 4;
+const LANE_W = ROAD_W / LANE_COUNT;
+const lanes = [0,1,2,3].map(i => ROAD_LEFT + LANE_W * i + LANE_W / 2);
+
+// Game state
+let state = 'menu';
+let score, speed, baseSpeed, lives, nitro, nitroMax, nitroUsing;
+let playerX, playerY, playerLane;
+let obstacles, coins, particles, roadLines;
+let frame, level, invincible, invincibleTimer;
+let shakeTimer = 0;
+
+function init() {
+  score = 0;
+  speed = 4;
+  baseSpeed = 4;
+  lives = 3;
+  nitro = 100;
+  nitroMax = 100;
+  nitroUsing = false;
+  playerLane = 1;
+  playerX = lanes[playerLane];
+  playerY = H - 120;
+  obstacles = [];
+  coins = [];
+  particles = [];
+  roadLines = [];
+  frame = 0;
+  level = 1;
+  invincible = false;
+  invincibleTimer = 0;
+
+  for (let i = 0; i < 10; i++) {
+    roadLines.push({ y: i * 80, x: W / 2 });
+  }
+
+  updateUI();
+  state = 'playing';
+  overlay.style.display = 'none';
+}
+
+// Road line pool
+function updateRoad() {
+  roadLines.forEach(l => {
+    l.y += speed;
+    if (l.y > H) l.y -= 830;
+  });
+}
+
+// Obstacle colors (cars & trucks)
+const carColors = ['#e53935','#8e24aa','#1e88e5','#43a047','#f4511e','#fdd835','#00897b'];
+function spawnObstacle() {
+  const lane = Math.floor(Math.random() * LANE_COUNT);
+  const isTruck = Math.random() < 0.25;
+  obstacles.push({
+    x: lanes[lane], y: -80,
+    lane, w: 34, h: isTruck ? 80 : 54,
+    color: carColors[Math.floor(Math.random() * carColors.length)],
+    isTruck,
+    speed: speed * (0.4 + Math.random() * 0.3)
+  });
+}
+
+function spawnCoin() {
+  const lane = Math.floor(Math.random() * LANE_COUNT);
+  coins.push({ x: lanes[lane], y: -20, w: 16, h: 16 });
+}
+
+// Particle system
+function spawnParticles(x, y, color, count=10) {
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x, y,
+      vx: (Math.random()-0.5)*6,
+      vy: (Math.random()-2)*4,
+      r: 3 + Math.random()*4,
+      color,
+      life: 1
+    });
+  }
+}
+
+function spawnNitroTrail() {
+  for (let i = 0; i < 2; i++) {
+    particles.push({
+      x: playerX + (Math.random()-0.5)*10,
+      y: playerY + 30,
+      vx: (Math.random()-0.5)*2,
+      vy: 3 + Math.random()*3,
+      r: 4 + Math.random()*4,
+      color: Math.random() > 0.5 ? '#ff6f00' : '#ffeb00',
+      life: 1
+    });
+  }
+}
+
+// Player bike drawing
+function drawBike(x, y, alpha=1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(x, y);
+
+  // Body
+  ctx.fillStyle = '#00e5ff';
+  ctx.beginPath();
+  ctx.roundRect(-12, -28, 24, 44, 6);
+  ctx.fill();
+
+  // Fairing top
+  ctx.fillStyle = '#0072ff';
+  ctx.beginPath();
+  ctx.moveTo(-10, -28);
+  ctx.lineTo(10, -28);
+  ctx.lineTo(8, -38);
+  ctx.lineTo(-8, -38);
+  ctx.closePath();
+  ctx.fill();
+
+  // Headlight
+  ctx.fillStyle = '#fff';
+  ctx.shadowColor = '#fff';
+  ctx.shadowBlur = 10;
+  ctx.fillRect(-5, -38, 10, 5);
+  ctx.shadowBlur = 0;
+
+  // Wheels
+  ctx.fillStyle = '#222';
+  ctx.beginPath(); ctx.ellipse(0, -24, 7, 10, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0,  20, 7, 10, 0, 0, Math.PI*2); ctx.fill();
+  // Rim
+  ctx.strokeStyle = '#555';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(0, -24, 4, 7, 0, 0, Math.PI*2); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(0,  20, 4, 7, 0, 0, Math.PI*2); ctx.stroke();
+
+  // Rider
+  ctx.fillStyle = '#ff6f00';
+  ctx.beginPath(); ctx.ellipse(0, -42, 8, 8, 0, 0, Math.PI*2); ctx.fill(); // helmet
+  ctx.fillStyle = '#333';
+  ctx.fillRect(-9, -36, 18, 18); // body
+
+  ctx.restore();
+}
+
+function drawCar(o) {
+  ctx.save();
+  ctx.translate(o.x, o.y);
+  // Body
+  ctx.fillStyle = o.color;
+  ctx.beginPath();
+  ctx.roundRect(-o.w/2, -o.h/2, o.w, o.h, 6);
+  ctx.fill();
+  // Roof
+  if (!o.isTruck) {
+    ctx.fillStyle = '#00000055';
+    ctx.fillRect(-10, -o.h/2+8, 20, 18);
+  }
+  // Windshield
+  ctx.fillStyle = '#b3e5fc88';
+  ctx.fillRect(-10, o.isTruck ? -o.h/2+4 : -o.h/2+28, 20, 12);
+  // Rear lights
+  ctx.fillStyle = '#ef5350';
+  ctx.fillRect(-o.w/2+2, o.h/2-10, 8, 6);
+  ctx.fillRect(o.w/2-10, o.h/2-10, 8, 6);
+  // Wheels
+  ctx.fillStyle = '#111';
+  [[-o.w/2-3, -o.h/2+8],[o.w/2-1, -o.h/2+8],[-o.w/2-3, o.h/2-14],[o.w/2-1, o.h/2-14]].forEach(([wx,wy])=>{
+    ctx.fillRect(wx, wy, 7, 14);
+  });
+  ctx.restore();
+}
+
+function drawCoin(c) {
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.fillStyle = '#fdd835';
+  ctx.shadowColor = '#fdd835';
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.arc(0, 0, 8, 0, Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle = '#ff8f00';
+  ctx.font = 'bold 10px Arial';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('$', 0, 0);
+  ctx.shadowBlur = 0;
+  ctx.restore();
+}
+
+function drawParticles() {
+  particles.forEach(p => {
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI*2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+
+function drawRoad() {
+  // Asphalt
+  ctx.fillStyle = '#1a1a2e';
+  ctx.fillRect(ROAD_LEFT, 0, ROAD_W, H);
+
+  // Road edge lines
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(ROAD_LEFT,0); ctx.lineTo(ROAD_LEFT,H); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(ROAD_RIGHT,0); ctx.lineTo(ROAD_RIGHT,H); ctx.stroke();
+
+  // Lane dashes
+  ctx.strokeStyle = '#ffffff44';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([30, 25]);
+  for (let i = 1; i < LANE_COUNT; i++) {
+    const lx = ROAD_LEFT + LANE_W * i;
+    ctx.beginPath(); ctx.moveTo(lx, 0); ctx.lineTo(lx, H); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Grass
+  const gGrad = ctx.createLinearGradient(0,0,ROAD_LEFT,0);
+  gGrad.addColorStop(0,'#1b5e20'); gGrad.addColorStop(1,'#2e7d32');
+  ctx.fillStyle = gGrad;
+  ctx.fillRect(0, 0, ROAD_LEFT, H);
+  ctx.fillRect(ROAD_RIGHT, 0, W-ROAD_RIGHT, H);
+
+  // Road center dots / lines
+  ctx.fillStyle = '#ffffff22';
+  roadLines.forEach(l => {
+    ctx.fillRect(W/2 - 1, l.y, 2, 20);
+  });
+}
+
+// Input
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if ((e.code === 'ArrowLeft' || e.code === 'KeyA') && !keys['moved']) {
+    keys['moved'] = true;
+    if (playerLane > 0) playerLane--;
+  }
+  if ((e.code === 'ArrowRight' || e.code === 'KeyD') && !keys['moved']) {
+    keys['moved'] = true;
+    if (playerLane < LANE_COUNT - 1) playerLane++;
+  }
+});
+window.addEventListener('keyup', e => {
+  keys[e.code] = false;
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'ArrowRight' || e.code === 'KeyD') {
+    keys['moved'] = false;
+  }
+});
+
+// Mobile touch controls
+let touchStartX = null;
+canvas.addEventListener('touchstart', e => { touchStartX = e.touches[0].clientX; });
+canvas.addEventListener('touchend', e => {
+  if (touchStartX === null) return;
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  if (dx < -20 && playerLane > 0) playerLane--;
+  if (dx >  20 && playerLane < LANE_COUNT-1) playerLane++;
+  touchStartX = null;
+});
+
+// Smooth player movement
+let playerXTarget = playerX;
+
+function updatePlayer() {
+  playerXTarget = lanes[playerLane];
+  playerX += (playerXTarget - playerX) * 0.18;
+
+  // Nitro
+  nitroUsing = keys['Space'] && nitro > 0;
+  if (nitroUsing) {
+    nitro = Math.max(0, nitro - 1.2);
+    spawnNitroTrail();
+  } else {
+    nitro = Math.min(nitroMax, nitro + 0.3);
+  }
+
+  // Invincibility flash
+  if (invincible) {
+    invincibleTimer--;
+    if (invincibleTimer <= 0) invincible = false;
+  }
+}
+
+function updateSpeed() {
+  const nitroMult = nitroUsing ? 1.8 : 1;
+  speed = baseSpeed * nitroMult;
+  baseSpeed = 4 + level * 0.8;
+}
+
+function collision(ax, ay, aw, ah, bx, by, bw, bh) {
+  return Math.abs(ax - bx) < (aw + bw) / 2 && Math.abs(ay - by) < (ah + bh) / 2;
+}
+
+function updateObstacles() {
+  obstacles.forEach(o => { o.y += speed - o.speed; });
+  obstacles = obstacles.filter(o => o.y < H + 100);
+
+  if (!invincible) {
+    obstacles.forEach(o => {
+      if (collision(playerX, playerY, 20, 50, o.x, o.y, o.w, o.h)) {
+        spawnParticles(playerX, playerY, '#ef5350', 20);
+        spawnParticles(o.x, o.y, o.color, 15);
+        lives--;
+        invincible = true;
+        invincibleTimer = 120;
+        shakeTimer = 20;
+        updateUI();
+        if (lives <= 0) endGame();
+      }
+    });
+  }
+}
+
+function updateCoins() {
+  coins.forEach(c => { c.y += speed; });
+  coins = coins.filter(c => {
+    if (collision(playerX, playerY, 20, 50, c.x, c.y, 16, 16)) {
+      score += 10;
+      spawnParticles(c.x, c.y, '#fdd835', 8);
+      updateUI();
+      return false;
+    }
+    return c.y < H + 30;
+  });
+}
+
+function updateParticles() {
+  particles.forEach(p => {
+    p.x += p.vx; p.y += p.vy; p.life -= 0.03;
+  });
+  particles = particles.filter(p => p.life > 0);
+}
+
+function updateUI() {
+  document.getElementById('scoreEl').textContent = score;
+  document.getElementById('speedEl').textContent = Math.round(speed * 25) + ' km/h';
+  document.getElementById('levelEl').textContent = level;
+  const livesEl = document.getElementById('lives');
+  livesEl.innerHTML = '';
+  for (let i = 0; i < 3; i++) {
+    const h = document.createElement('span');
+    h.className = 'heart';
+    h.textContent = i < lives ? '❤️' : '🖤';
+    livesEl.appendChild(h);
+  }
+  document.getElementById('nitroFill').style.width = (nitro / nitroMax * 100) + '%';
+}
+
+function endGame() {
+  state = 'gameover';
+  overlay.style.display = 'flex';
+  overlay.innerHTML = `
+    <h1>💥 GAME OVER</h1>
+    <p>Race finished!</p>
+    <div id="finalScore">Score: ${score}</div>
+    <p style="color:#888;margin-bottom:20px">Level reached: ${level}</p>
+    <button id="startBtn" onclick="init()">PLAY AGAIN</button>
+  `;
+}
+
+// Spawn timers
+let obstacleTimer = 0, coinTimer = 0;
+
+function gameLoop() {
+  requestAnimationFrame(gameLoop);
+  if (state !== 'playing') return;
+
+  frame++;
+  score++;
+  if (frame % 30 === 0) updateUI();
+
+  // Level up every 600 frames
+  if (frame % 600 === 0) {
+    level++;
+    spawnParticles(W/2, H/2, '#00e5ff', 30);
+    updateUI();
+  }
+
+  // Spawn obstacles
+  const spawnRate = Math.max(40, 90 - level * 8);
+  obstacleTimer++;
+  if (obstacleTimer >= spawnRate) { spawnObstacle(); obstacleTimer = 0; }
+
+  // Spawn coins
+  coinTimer++;
+  if (coinTimer >= 80) { spawnCoin(); coinTimer = 0; }
+
+  updateRoad();
+  updateSpeed();
+  updatePlayer();
+  updateObstacles();
+  updateCoins();
+  updateParticles();
+
+  // Camera shake
+  let sx = 0, sy = 0;
+  if (shakeTimer > 0) {
+    sx = (Math.random()-0.5)*8;
+    sy = (Math.random()-0.5)*8;
+    shakeTimer--;
+  }
+
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  // Draw
+  ctx.fillStyle = '#0d0d0d';
+  ctx.fillRect(0, 0, W, H);
+  drawRoad();
+  coins.forEach(drawCoin);
+  obstacles.forEach(drawCar);
+  drawParticles();
+
+  // Player (flashing when invincible)
+  if (!invincible || Math.floor(frame / 5) % 2 === 0) {
+    drawBike(playerX, playerY);
+  }
+
+  // Nitro glow overlay
+  if (nitroUsing) {
+    ctx.fillStyle = 'rgba(255,111,0,0.08)';
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  ctx.restore();
+
+  // Speed overlay text
+  if (nitroUsing) {
+    ctx.fillStyle = '#ff6f00';
+    ctx.font = 'bold 16px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('🔥 NITRO BOOST!', W/2, 30);
+  }
+}
+
+const overlay = document.getElementById('overlay');
+document.getElementById('startBtn').onclick = init;
+
+gameLoop();
+</script>
+</body>
+</html>
